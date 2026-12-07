@@ -24,9 +24,13 @@ class ErrorCode(StrEnum):
     STUDENT_ONLY = "STUDENT_ONLY"
     ADMIN_ONLY = "ADMIN_ONLY"
     NOT_OWNER = "NOT_OWNER"
+    ACCOUNT_LOCKED = "ACCOUNT_LOCKED"
+    ADMIN_ACCOUNT_LOCKED = "ADMIN_ACCOUNT_LOCKED"
     LAB_NOT_FOUND = "LAB_NOT_FOUND"
     SLOT_NOT_FOUND = "SLOT_NOT_FOUND"
     BOOKING_NOT_FOUND = "BOOKING_NOT_FOUND"
+    RESET_REQUEST_NOT_FOUND = "RESET_REQUEST_NOT_FOUND"
+    RESET_LINK_INVALID = "RESET_LINK_INVALID"
     SLOT_STARTED = "SLOT_STARTED"
     LAB_CLOSED = "LAB_CLOSED"
     TIME_CONFLICT = "TIME_CONFLICT"
@@ -35,8 +39,15 @@ class ErrorCode(StrEnum):
     BOOKING_ALREADY_CANCELLED = "BOOKING_ALREADY_CANCELLED"
     BOOKING_STARTED = "BOOKING_STARTED"
     ALREADY_CLOSED = "ALREADY_CLOSED"
+    ACCOUNT_NOT_LOCKED = "ACCOUNT_NOT_LOCKED"
+    RESET_REQUEST_DONE = "RESET_REQUEST_DONE"
     DATE_OUT_OF_WINDOW = "DATE_OUT_OF_WINDOW"
     DATE_IN_PAST = "DATE_IN_PAST"
+
+
+class ResetRequestStatus(StrEnum):
+    open = "open"
+    done = "done"
 
 
 class BookingStatus(StrEnum):
@@ -142,3 +153,36 @@ class Closure(BaseModel):
     lab_id: int
     date: dt.date
     cancelled_bookings: int = Field(ge=0)
+
+
+class ResetRequestCreate(BaseModel):
+    student_number: str = Field(min_length=1, max_length=32)
+
+
+class ResetRequestReceipt(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    status: ResetRequestStatus
+    requested_at: UTCDateTime
+
+
+class ResetRequest(BaseModel):
+    id: int
+    student_number: str
+    status: ResetRequestStatus
+    requested_at: UTCDateTime
+
+
+class ResetLink(BaseModel):
+    student_number: str
+    token: str
+    expires_at: UTCDateTime
+
+
+class ResetLinkCheck(BaseModel):
+    token: str = Field(min_length=1)
+
+
+class PasswordReset(BaseModel):
+    token: str = Field(min_length=1)
+    new_password: str = Field(min_length=8, max_length=128)

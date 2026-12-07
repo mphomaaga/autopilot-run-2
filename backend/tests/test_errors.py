@@ -80,7 +80,9 @@ def test_error_codes_match_the_contract():
         "ADMIN_ONLY", "NOT_OWNER", "LAB_NOT_FOUND", "SLOT_NOT_FOUND", "BOOKING_NOT_FOUND",
         "SLOT_STARTED", "LAB_CLOSED", "TIME_CONFLICT", "DAILY_LIMIT_REACHED", "SLOT_FULL",
         "BOOKING_ALREADY_CANCELLED", "BOOKING_STARTED", "ALREADY_CLOSED",
-        "DATE_OUT_OF_WINDOW", "DATE_IN_PAST",
+        "DATE_OUT_OF_WINDOW", "DATE_IN_PAST", "ACCOUNT_LOCKED", "ADMIN_ACCOUNT_LOCKED",
+        "RESET_REQUEST_NOT_FOUND", "RESET_LINK_INVALID", "ACCOUNT_NOT_LOCKED",
+        "RESET_REQUEST_DONE",
     }  # fmt: skip
     assert {c.value for c in schemas.ErrorCode} == contract
 
