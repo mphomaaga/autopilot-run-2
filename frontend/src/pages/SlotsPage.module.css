@@ -1,0 +1,22 @@
+.page {
+  max-width: 600px;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+.status {
+  margin: 0 0 1rem;
+  padding: 0.75rem;
+  border-radius: var(--radius);
+  background: #e6f4ea;
+  color: #14532d;
+}
+
+.message {
+  margin: 0;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  text-align: center;
+}
