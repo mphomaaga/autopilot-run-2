@@ -1,6 +1,12 @@
 // An in-memory ApiClient that follows docs/api.yaml, including the booking, cancelling and
-// closing rules and their error codes. It uses the browser clock for "now". State lives
-// until the page is reloaded.
+// closing rules and their error codes, and the wrong-password lock and reset-link flow. It
+// uses the browser clock for "now". Bookings and closures live until the page is reloaded.
+// The reset state (student passwords, wrong-password counts and locks, requests and links)
+// is kept in sessionStorage under "lab-booking.mock-resets", because opening a reset link
+// reloads the page: a link still works after a reload in the same tab, and closing the tab
+// starts over. The admin's count and lock stay in memory, so a reload unlocks the admin (it
+// stands in for re-running the account import). Without sessionStorage everything stays in
+// memory.
 //
 // Accounts match backend/seed_data/accounts.sample.csv (docs/data-model.md):
 // s0000001 ... s0000020 / student-pass, and admin01 / admin-pass.
@@ -26,6 +32,9 @@ import type {
   ErrorCode,
   Lab,
   LoginResponse,
+  ResetLink,
+  ResetRequest,
+  ResetRequestReceipt,
   Slot,
   SlotDay,
   SlotTime,
@@ -33,6 +42,10 @@ import type {
 } from "./types";
 
 const HOUR_MS = 60 * 60 * 1000;
+const MAX_FAILED_LOGINS = 3; // rule 5.22
+const LINK_LIFETIME_MS = 24 * HOUR_MS; // rule 5.26
+const MIN_PASSWORD_LENGTH = 8; // rule 5.33
+const RESETS_STORAGE_KEY = "lab-booking.mock-resets";
 const FIRST_SLOT_HOUR = 8; // Johannesburg time, 08:00 ... 17:00 (rules 5.1, 5.2)
 const SLOTS_PER_DAY = 10;
 const DAILY_LIMIT = 2; // rule 5.5
@@ -58,6 +71,91 @@ interface MockClosure {
   id: number;
   labId: number;
   date: string;
+}
+
+interface MockResetRequest {
+  id: number;
+  userId: number;
+  requestedAt: number; // ms since epoch
+  status: "open" | "done";
+}
+interface MockResetLink {
+  id: number;
+  userId: number;
+  token: string;
+  createdAt: number;
+  expiresAt: number;
+  used: boolean;
+}
+
+/**
+ * The reset state that survives a page reload (the mock keeps it in sessionStorage, because
+ * opening a reset link reloads the page). It covers students only: the admin's wrong-password
+ * count and lock stay in memory, so a reload stands in for re-running the account import.
+ */
+interface ResetState {
+  passwords: Record<string, string>; // user id -> password set through a reset link
+  failed: Record<string, number>; // user id -> wrong passwords in a row
+  locked: number[]; // ids of locked students
+  requests: MockResetRequest[];
+  links: MockResetLink[];
+  nextRequestId: number;
+  nextLinkId: number;
+}
+
+function emptyResetState(): ResetState {
+  return { passwords: {}, failed: {}, locked: [], requests: [], links: [], nextRequestId: 1, nextLinkId: 1 };
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isResetState(value: unknown): value is ResetState {
+  if (!isObject(value)) return false;
+  return (
+    isObject(value.passwords) &&
+    isObject(value.failed) &&
+    Array.isArray(value.locked) &&
+    Array.isArray(value.requests) &&
+    Array.isArray(value.links) &&
+    isPositiveInt(value.nextRequestId) &&
+    isPositiveInt(value.nextLinkId)
+  );
+}
+
+function loadResetState(): ResetState {
+  try {
+    const raw = sessionStorage.getItem(RESETS_STORAGE_KEY);
+    if (raw) {
+      const data: unknown = JSON.parse(raw);
+      if (isResetState(data)) return data;
+    }
+  } catch {
+    // no sessionStorage, or unreadable: start empty and stay in memory
+  }
+  return emptyResetState();
+}
+
+function saveResetState(state: ResetState): void {
+  try {
+    sessionStorage.setItem(RESETS_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // no sessionStorage: the state lasts until the page reloads
+  }
+}
+
+/** 32 random bytes as URL-safe base64 without padding: 43 characters, like the real API. */
+function newToken(): string {
+  const bytes = new Uint8Array(32);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 function fail(status: number, code: ErrorCode, detail: string): never {
@@ -116,7 +214,64 @@ export function createMockApi(options: MockOptions = {}): ApiClient {
   let nextBookingId = 1;
   let nextClosureId = 1;
 
+  const reset = loadResetState();
+  // Admins are unlocked by re-running the import, which a page reload stands in for (rule 5.27).
+  const adminFailed = new Map<number, number>();
+  const adminLocked = new Set<number>();
+
   // ---- helpers ----
+
+  function passwordOf(user: MockUser): string {
+    return reset.passwords[String(user.id)] ?? user.password;
+  }
+
+  function isLocked(user: User): boolean {
+    return user.is_admin ? adminLocked.has(user.id) : reset.locked.includes(user.id);
+  }
+
+  function setFailed(user: User, count: number): void {
+    if (user.is_admin) adminFailed.set(user.id, count);
+    else reset.failed[String(user.id)] = count;
+  }
+
+  function failedCount(user: User): number {
+    return (user.is_admin ? adminFailed.get(user.id) : reset.failed[String(user.id)]) ?? 0;
+  }
+
+  function lock(user: User): void {
+    if (user.is_admin) adminLocked.add(user.id);
+    else if (!reset.locked.includes(user.id)) reset.locked.push(user.id);
+  }
+
+  function lockedError(user: User): never {
+    return user.is_admin
+      ? fail(403, "ADMIN_ACCOUNT_LOCKED", "This account is locked. Ask whoever runs the server to unlock it.")
+      : fail(403, "ACCOUNT_LOCKED", "This account is locked. Request a reset link to set a new password.");
+  }
+
+  function persistResets(): void {
+    saveResetState(reset);
+  }
+
+  function requireNonEmptyString(name: string, value: unknown): string {
+    if (typeof value !== "string" || value === "") {
+      fail(422, "VALIDATION_ERROR", `${name}: String should have at least 1 character`);
+    }
+    return value;
+  }
+
+  /** The link for this token, if it is still valid (rules 5.26, 5.27, 5.32), else null. */
+  function validLink(token: string): MockResetLink | null {
+    const link = reset.links.find((l) => l.token === token);
+    if (!link || link.used || now().getTime() >= link.expiresAt) return null;
+    if (reset.links.some((l) => l.userId === link.userId && l.id > link.id)) return null;
+    const user = users.find((u) => u.id === link.userId);
+    return user && !user.is_admin ? link : null;
+  }
+
+  function invalidLink(): never {
+    return fail(404, "RESET_LINK_INVALID", "This link is no longer valid. Ask an admin for a new one");
+  }
 
   function authenticate(): MockUser {
     const token = currentToken();
@@ -227,8 +382,23 @@ export function createMockApi(options: MockOptions = {}): ApiClient {
         fail(422, "VALIDATION_ERROR", "student_number: String should have at least 1 character");
       }
       const user = users.find((u) => u.student_number === studentNumber.trim());
-      if (!user || user.password !== password) {
+      // Unknown number: the normal 401, nothing counted (rule 5.29).
+      if (!user) fail(401, "INVALID_CREDENTIALS", "Student number or password is incorrect.");
+      // Locked: refused even with the right password, and the count doesn't change.
+      if (isLocked(user)) lockedError(user);
+      if (passwordOf(user) !== password) {
+        const count = failedCount(user) + 1;
+        setFailed(user, count);
+        const locking = count >= MAX_FAILED_LOGINS;
+        if (locking) lock(user);
+        persistResets();
+        // The third wrong password locks the account and already gets the locked response.
+        if (locking) lockedError(user);
         fail(401, "INVALID_CREDENTIALS", "Student number or password is incorrect.");
+      }
+      if (failedCount(user) !== 0) {
+        setFailed(user, 0);
+        persistResets();
       }
       return {
         access_token: `${TOKEN_PREFIX}${user.id}`,
@@ -389,6 +559,99 @@ export function createMockApi(options: MockOptions = {}): ApiClient {
         }
       }
       return { id: closure.id, lab_id: lab.id, date, cancelled_bookings: cancelled };
+    },
+
+    async requestResetLink(studentNumber): Promise<ResetRequestReceipt> {
+      if (
+        typeof studentNumber !== "string" ||
+        studentNumber.trim() === "" ||
+        studentNumber.length > 32
+      ) {
+        fail(422, "VALIDATION_ERROR", "student_number: String should have at least 1 character");
+      }
+      const user = users.find((u) => u.student_number === studentNumber.trim());
+      // Unknown and not-locked get the same answer, so it doesn't reveal which accounts exist.
+      if (!user || !isLocked(user)) {
+        fail(409, "ACCOUNT_NOT_LOCKED", "This account isn't locked. Try logging in.");
+      }
+      if (user.is_admin) lockedError(user); // rule 5.31: no request for a locked admin
+      let request = reset.requests.find((r) => r.userId === user.id && r.status === "open");
+      if (!request) {
+        request = {
+          id: reset.nextRequestId++,
+          userId: user.id,
+          requestedAt: now().getTime(),
+          status: "open",
+        };
+        reset.requests.push(request);
+        persistResets();
+      }
+      return { status: request.status, requested_at: toApiTime(new Date(request.requestedAt)) };
+    },
+
+    async checkResetLink(token): Promise<void> {
+      requireNonEmptyString("token", token);
+      if (!validLink(token)) invalidLink();
+    },
+
+    async resetPassword(token, newPassword): Promise<void> {
+      requireNonEmptyString("token", token);
+      if (typeof newPassword !== "string" || newPassword.length < MIN_PASSWORD_LENGTH) {
+        fail(422, "VALIDATION_ERROR", "new_password: String should have at least 8 characters");
+      }
+      if (newPassword.length > 128) {
+        fail(422, "VALIDATION_ERROR", "new_password: String should have at most 128 characters");
+      }
+      const link = validLink(token) ?? invalidLink();
+      reset.passwords[String(link.userId)] = newPassword;
+      reset.failed[String(link.userId)] = 0;
+      reset.locked = reset.locked.filter((id) => id !== link.userId);
+      link.used = true;
+      persistResets();
+    },
+
+    async adminListResetRequests(): Promise<ResetRequest[]> {
+      requireAdmin();
+      return reset.requests
+        .filter((r) => r.status === "open" && !users.find((u) => u.id === r.userId)!.is_admin)
+        .sort((a, b) => a.requestedAt - b.requestedAt || a.id - b.id)
+        .map((r) => ({
+          id: r.id,
+          student_number: users.find((u) => u.id === r.userId)!.student_number,
+          status: r.status,
+          requested_at: toApiTime(new Date(r.requestedAt)),
+        }));
+    },
+
+    async createResetLink(requestId): Promise<ResetLink> {
+      requireAdmin();
+      requireInt("request_id", requestId);
+      const request = reset.requests.find((r) => r.id === requestId);
+      const student = request ? users.find((u) => u.id === request.userId) : undefined;
+      if (!request || !student || student.is_admin) {
+        fail(404, "RESET_REQUEST_NOT_FOUND", "Reset request not found.");
+      }
+      if (request.status === "done") {
+        fail(409, "RESET_REQUEST_DONE", "A link was already created for this request.");
+      }
+      // A newer link replaces every older one: validLink() rejects a link with a newer sibling.
+      const created = now().getTime();
+      const link: MockResetLink = {
+        id: reset.nextLinkId++,
+        userId: student.id,
+        token: newToken(),
+        createdAt: created,
+        expiresAt: created + LINK_LIFETIME_MS,
+        used: false,
+      };
+      reset.links.push(link);
+      request.status = "done";
+      persistResets();
+      return {
+        student_number: student.student_number,
+        token: link.token,
+        expires_at: toApiTime(new Date(link.expiresAt)),
+      };
     },
   };
 }

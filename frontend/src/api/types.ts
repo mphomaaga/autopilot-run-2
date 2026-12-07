@@ -8,9 +8,13 @@ export type ErrorCode =
   | "STUDENT_ONLY"
   | "ADMIN_ONLY"
   | "NOT_OWNER"
+  | "ACCOUNT_LOCKED"
+  | "ADMIN_ACCOUNT_LOCKED"
   | "LAB_NOT_FOUND"
   | "SLOT_NOT_FOUND"
   | "BOOKING_NOT_FOUND"
+  | "RESET_REQUEST_NOT_FOUND"
+  | "RESET_LINK_INVALID"
   | "SLOT_STARTED"
   | "LAB_CLOSED"
   | "TIME_CONFLICT"
@@ -19,6 +23,8 @@ export type ErrorCode =
   | "BOOKING_ALREADY_CANCELLED"
   | "BOOKING_STARTED"
   | "ALREADY_CLOSED"
+  | "ACCOUNT_NOT_LOCKED"
+  | "RESET_REQUEST_DONE"
   | "DATE_OUT_OF_WINDOW"
   | "DATE_IN_PAST";
 
@@ -113,4 +119,41 @@ export interface Closure {
   lab_id: number;
   date: string;
   cancelled_bookings: number;
+}
+
+export interface ResetRequestCreate {
+  student_number: string;
+}
+
+/** `open` until an admin creates a link from the request, then `done`. */
+export type ResetRequestStatus = "open" | "done";
+
+/** What the person asking sees: no ids, because they aren't logged in. */
+export interface ResetRequestReceipt {
+  status: ResetRequestStatus;
+  requested_at: string;
+}
+
+/** A reset request as an admin sees it. */
+export interface ResetRequest {
+  id: number;
+  student_number: string;
+  status: ResetRequestStatus;
+  requested_at: string;
+}
+
+/** The only response that ever carries the token. `expires_at` is 24 hours after creation. */
+export interface ResetLink {
+  student_number: string;
+  token: string;
+  expires_at: string;
+}
+
+export interface ResetLinkCheck {
+  token: string;
+}
+
+export interface PasswordReset {
+  token: string;
+  new_password: string;
 }
