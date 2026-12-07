@@ -91,6 +91,9 @@ export default function AdminBookingsPage() {
                 value={labId ?? ""}
                 onChange={(e) => {
                   setNotice(null);
+                  requestId.current++; // ignore any answer still on its way for the old choice
+                  setDay(null);
+                  setDayError(null);
                   setLabId(Number(e.target.value));
                 }}
               >
@@ -109,6 +112,9 @@ export default function AdminBookingsPage() {
                 value={date}
                 onChange={(e) => {
                   setNotice(null);
+                  requestId.current++; // ignore any answer still on its way for the old choice
+                  setDay(null);
+                  setDayError(null);
                   setDate(e.target.value);
                 }}
               />
