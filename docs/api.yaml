@@ -1,0 +1,698 @@
+openapi: 3.1.0
+info:
+  title: Lab booking API
+  version: 1.0.0
+  description: |
+    Contract for the lab-booking pilot (spec: docs/spec.md, spec v3 of plan issue #1).
+    Frontend and backend both build to this file. Paths, field names, status codes
+    and error codes are exact.
+
+    Conventions (see docs/architecture.md for the full list):
+    - Every timestamp (`format: date-time`) is UTC, serialised as ISO 8601 with a `Z`
+      suffix, e.g. `2026-12-08T06:00:00Z` (rule 5.20).
+    - Every `date` (`format: date`, `YYYY-MM-DD`) is a calendar date in
+      Africa/Johannesburg (UTC+2, no daylight saving), never a UTC date.
+    - "now" and "today" are the server's clock; "today" is today's date in
+      Africa/Johannesburg.
+    - The booking window is 7 dates: today plus the next 6 days (rule 5.8).
+    - Every error response uses the `Error` schema: `{"detail": "...", "code": "..."}`.
+      This includes request-validation errors (FastAPI's default list-style 422 body
+      is replaced; code `VALIDATION_ERROR`).
+    - Authentication: `Authorization: Bearer <JWT>` from `POST /auth/login`.
+      A missing, malformed, expired or invalid token gives 401 `NOT_AUTHENTICATED`.
+    - Role checks happen after authentication and before anything else (404, 409, 422).
+      One exception: a body that isn't parseable JSON may get its 422 first.
+    - "Rule 5.N" means the Nth bullet of section 5 of docs/spec.md
+      (the index is in docs/architecture.md).
+
+servers:
+  - url: http://localhost:8000
+    description: The backend itself (uvicorn). It has no /api prefix.
+  - url: /api
+    description: What the browser calls. Vite (dev) and nginx (Docker) strip /api and forward.
+
+tags:
+  - name: system
+  - name: auth
+  - name: labs
+  - name: bookings
+  - name: admin
+
+paths:
+  /health:
+    get:
+      tags: [system]
+      operationId: health
+      summary: Liveness check. No login.
+      security: []
+      responses:
+        "200":
+          description: The API is up.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+
+  /auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Log in with student number and password (US-1). No login needed.
+      description: |
+        Students and admins both log in here. Admins are users with `is_admin = true`
+        (spec US-1). A wrong student number and a wrong password give the same 401,
+        so the response doesn't reveal which accounts exist.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Logged in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "401":
+          description: "`INVALID_CREDENTIALS`: unknown student number or wrong password."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                detail: Student number or password is incorrect.
+                code: INVALID_CREDENTIALS
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /labs:
+    get:
+      tags: [labs]
+      operationId: listLabs
+      summary: Active labs, ordered by name. Any logged-in user (student or admin).
+      description: Labs with `is_active = false` are not listed (rule 5.18).
+      responses:
+        "200":
+          description: Active labs ordered by name ascending.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Lab"
+        "401":
+          $ref: "#/components/responses/NotAuthenticated"
+
+  /labs/{lab_id}/slots:
+    get:
+      tags: [labs]
+      operationId: listSlots
+      summary: The slots of one lab on one date, with free seats (US-2). Any logged-in user.
+      description: |
+        - `date` must be inside the booking window (today plus 6 days, Africa/Johannesburg),
+          otherwise 422 `DATE_OUT_OF_WINDOW` (rule 5.8).
+        - Monday to Friday: exactly 10 slots, starting on the hour from 08:00 to 17:00
+          Africa/Johannesburg (06:00 to 15:00 UTC), each 1 hour long, ordered by
+          `start_time` (rules 5.1, 5.2). Saturday and Sunday: `slots` is empty.
+        - If the lab is closed on that date: `closed` is true and `slots` is empty
+          (US-7 "a closed lab shows no free slots", rule 5.12).
+        - Slots that have already started today are still listed, with `started: true`.
+        - `free_seats` = lab seats minus the slot's not-cancelled bookings, never below 0
+          (rule 5.4).
+        - The server creates the slot rows for a lab and date the first time they are
+          asked for, so every listed slot has a stable `id` to book with.
+      parameters:
+        - $ref: "#/components/parameters/LabId"
+        - name: date
+          in: query
+          required: true
+          description: Calendar date in Africa/Johannesburg.
+          schema:
+            type: string
+            format: date
+          example: "2026-12-08"
+      responses:
+        "200":
+          description: The slots for that lab and date.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlotDay"
+        "401":
+          $ref: "#/components/responses/NotAuthenticated"
+        "404":
+          description: "`LAB_NOT_FOUND`: no lab with that id, or the lab is inactive (rule 5.18)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: |
+            `DATE_OUT_OF_WINDOW`: the date is before today or after today + 6 days (rule 5.8).
+            `VALIDATION_ERROR`: `date` missing or not `YYYY-MM-DD`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /bookings:
+    post:
+      tags: [bookings]
+      operationId: createBooking
+      summary: Book one seat in a slot (US-3). Students only.
+      description: |
+        Checks run in this order; the first that fails decides the response:
+        1. Caller is an admin: 403 `STUDENT_ONLY` (rule 5.16).
+        2. No slot with that id: 404 `SLOT_NOT_FOUND`. Slot's lab is inactive:
+           404 `LAB_NOT_FOUND` (rule 5.18).
+        3. The slot's `start_time` is not after now: 409 `SLOT_STARTED` (rule 5.9).
+        4. The slot's date (Africa/Johannesburg) is outside the booking window:
+           422 `DATE_OUT_OF_WINDOW` (rule 5.8).
+        5. The lab is closed on the slot's date: 409 `LAB_CLOSED` (rule 5.12).
+        6. The student already has a not-cancelled booking for a slot with the same
+           `start_time`, in this lab or any other: 409 `TIME_CONFLICT` (rule 5.7).
+        7. The student already has 2 not-cancelled bookings whose slots fall on that
+           Africa/Johannesburg date, in any lab, including ones already over:
+           409 `DAILY_LIMIT_REACHED` (rules 5.5, 5.6).
+        8. The slot has no free seat: 409 `SLOT_FULL` (rule 5.11).
+        On success the slot's `free_seats` drops by one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BookingCreate"
+      responses:
+        "201":
+          description: Booked. `status` is `active`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Booking"
+        "401":
+          $ref: "#/components/responses/NotAuthenticated"
+        "403":
+          description: "`STUDENT_ONLY`: admins can't book (rule 5.16)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`SLOT_NOT_FOUND` or `LAB_NOT_FOUND`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`SLOT_STARTED`, `LAB_CLOSED`, `TIME_CONFLICT`, `DAILY_LIMIT_REACHED` or `SLOT_FULL`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                detail: This slot is full.
+                code: SLOT_FULL
+        "422":
+          description: "`DATE_OUT_OF_WINDOW`, or `VALIDATION_ERROR` for a bad body."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /bookings/{booking_id}:
+    delete:
+      tags: [bookings]
+      operationId: cancelBooking
+      summary: Cancel one of my bookings before it starts (US-5). Students only.
+      description: |
+        Checks run in this order:
+        1. Caller is an admin: 403 `STUDENT_ONLY` (rule 5.16).
+        2. No booking with that id: 404 `BOOKING_NOT_FOUND`.
+        3. The booking belongs to another user: 403 `NOT_OWNER` (US-5).
+        4. Already cancelled (by the student or an admin): 409 `BOOKING_ALREADY_CANCELLED`.
+        5. The slot's `start_time` is not after now: 409 `BOOKING_STARTED` (rule 5.10).
+        On success the booking gets `cancelled_at = now` and `cancelled_by = student`,
+        and the seat is free at once (US-5).
+      parameters:
+        - name: booking_id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "204":
+          description: Cancelled. No body.
+        "401":
+          $ref: "#/components/responses/NotAuthenticated"
+        "403":
+          description: "`STUDENT_ONLY` or `NOT_OWNER`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`BOOKING_NOT_FOUND`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`BOOKING_ALREADY_CANCELLED` or `BOOKING_STARTED`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /me/bookings:
+    get:
+      tags: [bookings]
+      operationId: listMyBookings
+      summary: My upcoming bookings (US-4). Students only.
+      description: |
+        The caller's bookings whose slot `end_time` is after now, ordered by
+        `start_time` ascending, then `id`.
+        - Included: `status = active` and `status = cancelled_by_admin`
+          (shown as "Cancelled by admin", rule 5.15).
+        - Not included: bookings the student cancelled themselves (US-4).
+        - Admin caller: 403 `STUDENT_ONLY` (rule 5.16).
+      responses:
+        "200":
+          description: Upcoming bookings.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Booking"
+        "401":
+          $ref: "#/components/responses/NotAuthenticated"
+        "403":
+          description: "`STUDENT_ONLY`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /admin/bookings:
+    get:
+      tags: [admin]
+      operationId: adminListBookings
+      summary: Every booking for one lab on one date, with who booked it (US-6). Admins only.
+      description: |
+        - Any date is allowed (past, today or future); there is no window check.
+        - Lists every booking whose slot is on that Africa/Johannesburg date in that lab,
+          in every status (active, cancelled by student, cancelled by admin), ordered by
+          slot `start_time`, then booking `created_at`, then `id`.
+        - `closed` says whether the lab is closed on that date.
+      parameters:
+        - name: lab_id
+          in: query
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+        - name: date
+          in: query
+          required: true
+          description: Calendar date in Africa/Johannesburg.
+          schema:
+            type: string
+            format: date
+      responses:
+        "200":
+          description: The bookings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminBookingDay"
+        "401":
+          $ref: "#/components/responses/NotAuthenticated"
+        "403":
+          description: "`ADMIN_ONLY`: students can't reach admin endpoints (US-6)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`LAB_NOT_FOUND`: no lab with that id, or it is inactive."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /admin/labs/{lab_id}/closures:
+    post:
+      tags: [admin]
+      operationId: closeLab
+      summary: Close a lab for a date, cancelling its bookings (US-7). Admins only.
+      description: |
+        Checks run in this order:
+        1. Caller is a student: 403 `ADMIN_ONLY`.
+        2. No lab with that id, or it is inactive: 404 `LAB_NOT_FOUND`.
+        3. `date` is before today (Africa/Johannesburg): 422 `DATE_IN_PAST` (rule 5.13).
+           Today and any future date are allowed, with no upper limit.
+        4. The lab is already closed on that date: 409 `ALREADY_CLOSED` (rule 5.13).
+        On success, in one transaction: a closure row is created, and every
+        not-cancelled booking in that lab whose slot is on that date, including ones
+        that have already started or ended today, gets `cancelled_at = now` and
+        `cancelled_by = admin` (rules 5.12, 5.14). No notification is sent (rule 5.15).
+        From then on, `GET /labs/{lab_id}/slots` for that date returns `closed: true`
+        and no slots, and `POST /bookings` for it returns 409 `LAB_CLOSED`.
+        There is no endpoint to reopen a lab (spec section 9).
+      parameters:
+        - $ref: "#/components/parameters/LabId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClosureCreate"
+      responses:
+        "201":
+          description: Closed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Closure"
+        "401":
+          $ref: "#/components/responses/NotAuthenticated"
+        "403":
+          description: "`ADMIN_ONLY`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`LAB_NOT_FOUND`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`ALREADY_CLOSED`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "`DATE_IN_PAST`, or `VALIDATION_ERROR` for a bad body."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+security:
+  - bearerAuth: []
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        HS256 JWT signed with `JWT_SECRET`. Claims: `sub` (user id as a string),
+        `is_admin` (boolean), `exp`. Lifetime `JWT_EXPIRES_MINUTES` (default 480).
+        The server re-reads the user from the database on every request; a token for a
+        user that no longer exists gives 401 `NOT_AUTHENTICATED`.
+
+  parameters:
+    LabId:
+      name: lab_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+
+  responses:
+    NotAuthenticated:
+      description: "`NOT_AUTHENTICATED`: no token, or the token is malformed, expired or invalid."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            detail: Not authenticated.
+            code: NOT_AUTHENTICATED
+    ValidationError:
+      description: "`VALIDATION_ERROR`: the request body, path or query doesn't match this contract."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            detail: "date: Input should be a valid date"
+            code: VALIDATION_ERROR
+
+  schemas:
+    Error:
+      type: object
+      required: [detail, code]
+      additionalProperties: false
+      properties:
+        detail:
+          type: string
+          description: Human-readable message, safe to show to the user.
+        code:
+          $ref: "#/components/schemas/ErrorCode"
+
+    ErrorCode:
+      type: string
+      enum:
+        - VALIDATION_ERROR          # 422
+        - INVALID_CREDENTIALS       # 401
+        - NOT_AUTHENTICATED         # 401
+        - STUDENT_ONLY              # 403
+        - ADMIN_ONLY                # 403
+        - NOT_OWNER                 # 403
+        - LAB_NOT_FOUND             # 404
+        - SLOT_NOT_FOUND            # 404
+        - BOOKING_NOT_FOUND         # 404
+        - SLOT_STARTED              # 409
+        - LAB_CLOSED                # 409
+        - TIME_CONFLICT             # 409
+        - DAILY_LIMIT_REACHED       # 409
+        - SLOT_FULL                 # 409
+        - BOOKING_ALREADY_CANCELLED # 409
+        - BOOKING_STARTED           # 409
+        - ALREADY_CLOSED            # 409
+        - DATE_OUT_OF_WINDOW        # 422
+        - DATE_IN_PAST              # 422
+
+    LoginRequest:
+      type: object
+      required: [student_number, password]
+      properties:
+        student_number:
+          type: string
+          minLength: 1
+          maxLength: 32
+          description: Leading and trailing whitespace is stripped before lookup.
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+
+    LoginResponse:
+      type: object
+      required: [access_token, token_type, user]
+      properties:
+        access_token:
+          type: string
+        token_type:
+          type: string
+          const: bearer
+        user:
+          $ref: "#/components/schemas/User"
+
+    User:
+      type: object
+      required: [id, student_number, is_admin]
+      properties:
+        id:
+          type: integer
+        student_number:
+          type: string
+        is_admin:
+          type: boolean
+
+    Lab:
+      type: object
+      required: [id, name, seats]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+          example: Lab A
+        seats:
+          type: integer
+          minimum: 1
+          example: 30
+
+    LabRef:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+
+    SlotTime:
+      type: object
+      required: [id, start_time, end_time]
+      properties:
+        id:
+          type: integer
+        start_time:
+          type: string
+          format: date-time
+          description: UTC.
+        end_time:
+          type: string
+          format: date-time
+          description: UTC, always start_time + 1 hour.
+
+    Slot:
+      allOf:
+        - $ref: "#/components/schemas/SlotTime"
+        - type: object
+          required: [free_seats, started]
+          properties:
+            free_seats:
+              type: integer
+              minimum: 0
+              description: Lab seats minus not-cancelled bookings for this slot.
+            started:
+              type: boolean
+              description: True when start_time is not after now. Started slots can't be booked.
+
+    SlotDay:
+      type: object
+      required: [lab, date, closed, slots]
+      properties:
+        lab:
+          $ref: "#/components/schemas/Lab"
+        date:
+          type: string
+          format: date
+        closed:
+          type: boolean
+          description: True when the lab is closed on this date. Then `slots` is empty.
+        slots:
+          type: array
+          description: 10 slots on a weekday, empty on a weekend or a closed date.
+          maxItems: 10
+          items:
+            $ref: "#/components/schemas/Slot"
+
+    BookingCreate:
+      type: object
+      required: [slot_id]
+      properties:
+        slot_id:
+          type: integer
+          minimum: 1
+
+    BookingStatus:
+      type: string
+      description: |
+        Derived from the booking row: `active` when `cancelled_at` is null,
+        otherwise `cancelled_by_student` or `cancelled_by_admin` from `cancelled_by`.
+      enum: [active, cancelled_by_student, cancelled_by_admin]
+
+    Booking:
+      type: object
+      description: A booking as its student sees it.
+      required: [id, status, lab, slot, created_at, cancelled_at]
+      properties:
+        id:
+          type: integer
+        status:
+          $ref: "#/components/schemas/BookingStatus"
+        lab:
+          $ref: "#/components/schemas/LabRef"
+        slot:
+          $ref: "#/components/schemas/SlotTime"
+        created_at:
+          type: string
+          format: date-time
+        cancelled_at:
+          type: [string, "null"]
+          format: date-time
+
+    AdminBooking:
+      type: object
+      description: A booking as an admin sees it, with who booked it.
+      required: [id, status, student_number, slot, created_at, cancelled_at]
+      properties:
+        id:
+          type: integer
+        status:
+          $ref: "#/components/schemas/BookingStatus"
+        student_number:
+          type: string
+        slot:
+          $ref: "#/components/schemas/SlotTime"
+        created_at:
+          type: string
+          format: date-time
+        cancelled_at:
+          type: [string, "null"]
+          format: date-time
+
+    AdminBookingDay:
+      type: object
+      required: [lab, date, closed, bookings]
+      properties:
+        lab:
+          $ref: "#/components/schemas/Lab"
+        date:
+          type: string
+          format: date
+        closed:
+          type: boolean
+        bookings:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdminBooking"
+
+    ClosureCreate:
+      type: object
+      required: [date]
+      properties:
+        date:
+          type: string
+          format: date
+          description: Calendar date in Africa/Johannesburg.
+
+    Closure:
+      type: object
+      required: [id, lab_id, date, cancelled_bookings]
+      properties:
+        id:
+          type: integer
+        lab_id:
+          type: integer
+        date:
+          type: string
+          format: date
+        cancelled_bookings:
+          type: integer
+          minimum: 0
+          description: How many bookings this closure cancelled.
