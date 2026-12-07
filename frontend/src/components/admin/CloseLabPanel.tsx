@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../../api";
 import { messageFor } from "../../api/errors";
 import { formatDate, todayJoburg } from "../../lib/time";
@@ -21,6 +21,21 @@ export default function CloseLabPanel({ labId, labName, date, closed, onClosed, 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // A confirmation or error belongs to one lab and date. When either changes, start clean,
+  // so one tap can never close a lab the admin did not press "Close" for.
+  const choice = `${labId}|${date}`;
+  const [seenChoice, setSeenChoice] = useState(choice);
+  if (seenChoice !== choice) {
+    setSeenChoice(choice);
+    setConfirming(false);
+    setBusy(false);
+    setError(null);
+  }
+  const currentChoice = useRef(choice);
+  useEffect(() => {
+    currentChoice.current = choice;
+  }, [choice]);
+
   const inPast = date < todayJoburg();
   const disabled = busy || closed || inPast;
   const dateLabel = formatDate(date);
@@ -30,18 +45,21 @@ export default function CloseLabPanel({ labId, labName, date, closed, onClosed, 
   else if (inPast) hint = "A lab can't be closed for a date in the past.";
 
   async function confirm() {
+    const asked = choice;
     setBusy(true);
     setError(null);
     try {
       const closure = await api.closeLab(labId, date);
+      if (currentChoice.current !== asked) return; // the admin moved on; the answer is not theirs to see
       setConfirming(false);
       onClosed(closure.cancelled_bookings);
     } catch (e) {
+      if (currentChoice.current !== asked) return;
       setConfirming(false);
       setError(messageFor(e));
       onRefused();
     } finally {
-      setBusy(false);
+      if (currentChoice.current === asked) setBusy(false);
     }
   }
 
