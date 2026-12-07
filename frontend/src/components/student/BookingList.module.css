@@ -1,0 +1,50 @@
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.lab {
+  font-weight: 600;
+}
+
+.when {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.note {
+  color: var(--danger);
+  font-weight: 600;
+  text-align: right;
+}
+
+.cancel {
+  border-color: var(--danger);
+  background: var(--surface);
+  color: var(--danger);
+}
+
+.cancel:hover:not(:disabled) {
+  background: var(--danger-bg);
+}

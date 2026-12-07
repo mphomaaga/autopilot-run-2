@@ -1,0 +1,14 @@
+.page {
+  max-width: 600px;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+.message {
+  margin: 0;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  text-align: center;
+}
