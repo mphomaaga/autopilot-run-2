@@ -5,10 +5,12 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 *.db
+*.db-journal
 
 # Node
 node_modules/
 dist/
+*.tsbuildinfo
 
 # Secrets and local config
 .env
