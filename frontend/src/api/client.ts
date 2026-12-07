@@ -5,6 +5,9 @@ import type {
   ErrorCode,
   Lab,
   LoginResponse,
+  ResetLink,
+  ResetRequest,
+  ResetRequestReceipt,
   SlotDay,
 } from "./types";
 
@@ -44,6 +47,16 @@ export interface ApiClient {
   listMyBookings(): Promise<Booking[]>;
   adminListBookings(labId: number, date: string): Promise<AdminBookingDay>;
   closeLab(labId: number, date: string): Promise<Closure>;
+  /** No login needed. A locked student asks for a reset link (US-10). */
+  requestResetLink(studentNumber: string): Promise<ResetRequestReceipt>;
+  /** No login needed. Resolves if the link is valid; rejects with RESET_LINK_INVALID if not. */
+  checkResetLink(token: string): Promise<void>;
+  /** No login needed. Sets a new password with a reset link and unlocks the account. */
+  resetPassword(token: string, newPassword: string): Promise<void>;
+  /** Admins only: the open reset requests, oldest first. */
+  adminListResetRequests(): Promise<ResetRequest[]>;
+  /** Admins only: creates the one-time link from an open request. */
+  createResetLink(requestId: number): Promise<ResetLink>;
 }
 
 let unauthenticatedHandler: (() => void) | null = null;
@@ -74,5 +87,10 @@ export function withUnauthenticatedHandling(inner: ApiClient): ApiClient {
     listMyBookings: () => guard(() => inner.listMyBookings()),
     adminListBookings: (labId, date) => guard(() => inner.adminListBookings(labId, date)),
     closeLab: (labId, date) => guard(() => inner.closeLab(labId, date)),
+    requestResetLink: (n) => guard(() => inner.requestResetLink(n)),
+    checkResetLink: (t) => guard(() => inner.checkResetLink(t)),
+    resetPassword: (t, p) => guard(() => inner.resetPassword(t, p)),
+    adminListResetRequests: () => guard(() => inner.adminListResetRequests()),
+    createResetLink: (id) => guard(() => inner.createResetLink(id)),
   };
 }

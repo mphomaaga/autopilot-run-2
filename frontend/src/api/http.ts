@@ -8,6 +8,9 @@ import type {
   ErrorBody,
   Lab,
   LoginResponse,
+  ResetLink,
+  ResetRequest,
+  ResetRequestReceipt,
   SlotDay,
 } from "./types";
 
@@ -46,7 +49,7 @@ async function readJson(response: Response): Promise<unknown> {
 interface RequestOptions {
   method?: string;
   body?: unknown;
-  /** Login is the only call that goes out without the bearer token. */
+  /** Login and the three reset calls a locked-out student makes go out without the bearer token. */
   auth?: boolean;
 }
 
@@ -87,7 +90,7 @@ function query(params: Record<string, string | number>): string {
   return `?${search.toString()}`;
 }
 
-/** The real API client: fetch on /api/..., same origin, bearer token on every call but login. */
+/** The real API client: fetch on /api/..., same origin, bearer token on every call but login and the three reset calls a locked-out student makes. */
 export function createHttpApi(): ApiClient {
   return withUnauthenticatedHandling({
     login: (studentNumber, password) =>
@@ -106,5 +109,22 @@ export function createHttpApi(): ApiClient {
       request<AdminBookingDay>(`/admin/bookings${query({ lab_id: labId, date })}`),
     closeLab: (labId, date) =>
       request<Closure>(`/admin/labs/${labId}/closures`, { method: "POST", body: { date } }),
+    requestResetLink: (studentNumber) =>
+      request<ResetRequestReceipt>("/auth/reset-requests", {
+        method: "POST",
+        body: { student_number: studentNumber },
+        auth: false,
+      }),
+    checkResetLink: (token) =>
+      request<void>("/auth/reset-links/check", { method: "POST", body: { token }, auth: false }),
+    resetPassword: (token, newPassword) =>
+      request<void>("/auth/reset-password", {
+        method: "POST",
+        body: { token, new_password: newPassword },
+        auth: false,
+      }),
+    adminListResetRequests: () => request<ResetRequest[]>("/admin/reset-requests"),
+    createResetLink: (requestId) =>
+      request<ResetLink>(`/admin/reset-requests/${requestId}/link`, { method: "POST" }),
   });
 }
