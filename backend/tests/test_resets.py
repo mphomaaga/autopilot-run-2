@@ -27,7 +27,7 @@ T0 = datetime(2030, 1, 7, 5, 0, tzinfo=timezone.utc)  # the default test clock
 
 @pytest.fixture
 def lock(db):
-    """`lock(user)` locks the account directly in the database (login doesn't lock yet)."""
+    """`lock(user)` locks the account directly in the database, as three wrong passwords would."""
 
     def _lock(user, when=T0):
         row = db.get(User, user.id)
@@ -319,9 +319,8 @@ def test_a_student_who_got_back_in_can_still_have_the_open_request_served(
 def test_reset_password_sets_the_password_unlocks_and_uses_up_the_link(
     client, db, admin, locked_student, issue_link, auth_headers
 ):
-    old_token = client.post(
-        "/auth/login", json={"student_number": "s0000001", "password": "pw"}
-    ).json()["access_token"]
+    # A token from before the lock (login now refuses the locked account).
+    old_token = auth_headers(locked_student)["Authorization"].removeprefix("Bearer ")
     link = issue_link()
 
     r = set_password(client, link["token"], "a-new-password")

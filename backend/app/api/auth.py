@@ -19,7 +19,7 @@ def login(
     db: Session = Depends(get_db),
     now: datetime = Depends(get_now),
 ) -> schemas.LoginResponse:
-    user = auth_service.authenticate(db, body.student_number, body.password)
+    user = auth_service.authenticate(db, body.student_number, body.password, now)
     return schemas.LoginResponse(
         access_token=auth_service.create_access_token(user, now),
         token_type="bearer",
