@@ -6,7 +6,7 @@ function linkClass({ isActive }: { isActive: boolean }): string {
   return isActive ? `${styles.link} ${styles.active}` : styles.link;
 }
 
-/** Page frame for logged-in users. Students get links to the slot picker and My bookings. */
+/** Page frame for logged-in users. Students get links to the slot picker and My bookings, admins to Bookings and Reset requests. */
 export default function Layout() {
   const { user } = useAuth();
   return (
@@ -20,6 +20,17 @@ export default function Layout() {
             </NavLink>
             <NavLink to="/my-bookings" className={linkClass}>
               My bookings
+            </NavLink>
+          </nav>
+        )}
+        {user?.is_admin && (
+          <nav className={styles.nav} aria-label="Main">
+            {/* `end`, or "Bookings" would also light up on /admin/reset-requests */}
+            <NavLink to="/admin" end className={linkClass}>
+              Bookings
+            </NavLink>
+            <NavLink to="/admin/reset-requests" className={linkClass}>
+              Reset requests
             </NavLink>
           </nav>
         )}
