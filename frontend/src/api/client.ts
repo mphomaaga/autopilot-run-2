@@ -23,6 +23,14 @@ export class ApiError extends Error {
   }
 }
 
+/** A request that never produced an API error body: network down, or a reply that isn't JSON. */
+export class RequestFailedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RequestFailedError";
+  }
+}
+
 /**
  * One method per operation in docs/api.yaml (except /health). The caller's identity comes
  * from the session token (see auth/session.ts), so the methods don't take a token.

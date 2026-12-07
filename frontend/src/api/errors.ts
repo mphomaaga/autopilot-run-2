@@ -1,4 +1,4 @@
-import { ApiError } from "./client";
+import { ApiError, RequestFailedError } from "./client";
 import type { ErrorCode } from "./types";
 
 const FALLBACKS: Record<ErrorCode, string> = {
@@ -28,5 +28,6 @@ export function messageFor(error: unknown): string {
   if (error instanceof ApiError) {
     return error.detail || FALLBACKS[error.code] || "Something went wrong. Please try again.";
   }
+  if (error instanceof RequestFailedError) return error.message;
   return "Something went wrong. Please try again.";
 }
