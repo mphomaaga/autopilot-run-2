@@ -1,0 +1,55 @@
+.box {
+  margin: 0 0 1rem;
+  padding: 1rem;
+  border: 2px solid var(--primary);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.title {
+  font-size: 1.125rem;
+  overflow-wrap: anywhere;
+}
+
+.warning {
+  margin: 0 0 0.75rem;
+}
+
+.label {
+  display: block;
+  margin-bottom: 0.25rem;
+  font-weight: 600;
+}
+
+.input {
+  width: 100%;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.875rem;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin-top: 0.75rem;
+}
+
+.expires {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.status {
+  margin: 0.5rem 0 0;
+  color: #1d6b2f;
+}
+
+.manual {
+  margin: 0.5rem 0 0;
+  padding: 0.75rem;
+  border-radius: var(--radius);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
