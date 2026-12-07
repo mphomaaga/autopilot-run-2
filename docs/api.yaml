@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
   title: Lab booking API
-  version: 1.0.0
+  version: 1.1.0
   description: |
-    Contract for the lab-booking pilot (spec: docs/spec.md, spec v3 of plan issue #1).
+    Contract for the lab-booking pilot (spec: docs/spec.md, spec v5 of plan issue #1).
     Frontend and backend both build to this file. Paths, field names, status codes
     and error codes are exact.
 
@@ -22,8 +22,8 @@ info:
       A missing, malformed, expired or invalid token gives 401 `NOT_AUTHENTICATED`.
     - Role checks happen after authentication and before anything else (404, 409, 422).
       One exception: a body that isn't parseable JSON may get its 422 first.
-    - "Rule 5.N" means the Nth bullet of section 5 of docs/spec.md
-      (the index is in docs/architecture.md).
+    - "Rule 5.N" is a number from the rule index in docs/architecture.md, which maps
+      each one to a bullet in section 5 of docs/spec.md.
 
 servers:
   - url: http://localhost:8000
@@ -65,8 +65,22 @@ paths:
       summary: Log in with student number and password (US-1). No login needed.
       description: |
         Students and admins both log in here. Admins are users with `is_admin = true`
-        (spec US-1). A wrong student number and a wrong password give the same 401,
-        so the response doesn't reveal which accounts exist.
+        (spec US-1).
+
+        Wrong-password limit (US-9, rules 5.22, 5.27, 5.29). Checks run in this order:
+        1. No account with that student number: 401 `INVALID_CREDENTIALS`. Nothing is
+           counted or locked, however often it happens.
+        2. The account is already locked: 403 `ACCOUNT_LOCKED` for a student,
+           403 `ADMIN_ACCOUNT_LOCKED` for an admin, whether or not the password is
+           correct. The count doesn't change.
+        3. Wrong password: the account's count goes up by 1. If it is now 3, the account
+           is locked and this same response is already the 403 from step 2. Otherwise
+           401 `INVALID_CREDENTIALS`, identical to the one in step 1.
+        4. Correct password: the count goes back to 0, and 200.
+
+        The count has no time limit: only a correct login or an unlock resets it. A
+        request refused with 422 isn't counted. Locking doesn't end logins that already
+        exist (rule 5.34).
       security: []
       requestBody:
         required: true
@@ -90,6 +104,134 @@ paths:
               example:
                 detail: Student number or password is incorrect.
                 code: INVALID_CREDENTIALS
+        "403":
+          description: |
+            `ACCOUNT_LOCKED`: a locked student account. The login page shows the
+            "Request a reset link" button (rule 5.24).
+            `ADMIN_ACCOUNT_LOCKED`: a locked admin account. No button (rule 5.31).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                student:
+                  $ref: "#/components/examples/AccountLocked"
+                admin:
+                  $ref: "#/components/examples/AdminAccountLocked"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /auth/reset-requests:
+    post:
+      tags: [auth]
+      operationId: requestResetLink
+      summary: Ask an admin for a password reset link (US-10). No login needed.
+      description: |
+        For a locked student, who can't log in. Needs only the student number (rule 5.30).
+        Checks run in this order:
+        1. No account with that student number, or the account isn't locked:
+           409 `ACCOUNT_NOT_LOCKED`. The two responses are identical, so this doesn't
+           reveal which accounts exist.
+        2. The account is a locked admin: 403 `ADMIN_ACCOUNT_LOCKED`. No request is
+           created (rule 5.31).
+        3. The student already has an open request: 200 with that request, unchanged.
+        4. Otherwise a new open request is created: 201. Earlier requests that are done,
+           and any link made from them, stay as they are.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResetRequestCreate"
+      responses:
+        "200":
+          description: The student's request that was already open.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResetRequestReceipt"
+        "201":
+          description: A new request. It is now on the admin's list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResetRequestReceipt"
+        "403":
+          description: "`ADMIN_ACCOUNT_LOCKED`: admin accounts don't get reset links (rules 5.27, 5.31)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                admin:
+                  $ref: "#/components/examples/AdminAccountLocked"
+        "409":
+          description: "`ACCOUNT_NOT_LOCKED`: no such account, or it isn't locked."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                detail: This account isn't locked. Try logging in.
+                code: ACCOUNT_NOT_LOCKED
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /auth/reset-links/check:
+    post:
+      tags: [auth]
+      operationId: checkResetLink
+      summary: Is this reset link still valid? (US-12). No login needed.
+      description: |
+        The Set new password page calls this when it opens. It changes nothing. The token
+        goes in the body, not the URL, to keep it out of the API's access log.
+        A link is valid while all of these hold: it exists, it hasn't been used, no newer
+        link has been created for the same student, now is before `expires_at`, and the
+        account is a student account (rules 5.26, 5.27, 5.32).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResetLinkCheck"
+      responses:
+        "204":
+          description: Valid. No body.
+        "404":
+          $ref: "#/components/responses/ResetLinkInvalid"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /auth/reset-password:
+    post:
+      tags: [auth]
+      operationId: resetPassword
+      summary: Set a new password with a reset link (US-12). No login needed.
+      description: |
+        Checks run in this order:
+        1. The body doesn't match the schema, for example a password under 8 characters:
+           422 `VALIDATION_ERROR`. The link isn't used up.
+        2. The link isn't valid (see `POST /auth/reset-links/check`):
+           404 `RESET_LINK_INVALID`. Nothing changes.
+        On success, in one transaction: the password changes, the account is unlocked, its
+        wrong-password count is 0, and the link is used up (rule 5.33). No token is
+        returned: the student logs in with the new password. Logins that already exist
+        stay valid (rule 5.34).
+        Typing the password twice is checked by the page, not by the API.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordReset"
+      responses:
+        "204":
+          description: Password changed and account unlocked. No body.
+        "404":
+          $ref: "#/components/responses/ResetLinkInvalid"
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -414,10 +556,107 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /admin/reset-requests:
+    get:
+      tags: [admin]
+      operationId: adminListResetRequests
+      summary: Open password reset requests (US-11). Admins only.
+      description: |
+        Every request with `status = open` from a student account, ordered by
+        `requested_at` ascending, then `id`. Done requests aren't listed (rule 5.30).
+      responses:
+        "200":
+          description: Open requests, oldest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ResetRequest"
+        "401":
+          $ref: "#/components/responses/NotAuthenticated"
+        "403":
+          description: "`ADMIN_ONLY`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /admin/reset-requests/{request_id}/link:
+    post:
+      tags: [admin]
+      operationId: createResetLink
+      summary: Create a one-time reset link from an open request (US-11). Admins only.
+      description: |
+        No request body. Checks run in this order:
+        1. Caller is a student: 403 `ADMIN_ONLY`.
+        2. No request with that id, or its account is now an admin account:
+           404 `RESET_REQUEST_NOT_FOUND`.
+        3. The request is done: 409 `RESET_REQUEST_DONE` (rule 5.32).
+        On success, in one transaction: every earlier unused link for the same student
+        stops working, a new link is created that expires exactly 24 hours from now, and
+        the request becomes `done` (rules 5.26, 5.30, 5.32).
+        This response is the only time the token is ever returned. The frontend shows it
+        as `<site origin>/reset-password/<token>`, and the admin sends that to the student
+        outside the app (rule 5.25).
+      parameters:
+        - name: request_id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "201":
+          description: The new link.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResetLink"
+        "401":
+          $ref: "#/components/responses/NotAuthenticated"
+        "403":
+          description: "`ADMIN_ONLY`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`RESET_REQUEST_NOT_FOUND`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                detail: Reset request not found.
+                code: RESET_REQUEST_NOT_FOUND
+        "409":
+          description: "`RESET_REQUEST_DONE`: a link was already created from this request."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                detail: A link was already created for this request.
+                code: RESET_REQUEST_DONE
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
 security:
   - bearerAuth: []
 
 components:
+  examples:
+    AccountLocked:
+      value:
+        detail: This account is locked. Request a reset link to set a new password.
+        code: ACCOUNT_LOCKED
+    AdminAccountLocked:
+      description: The wording is fixed by the spec (rule 5.31).
+      value:
+        detail: This account is locked. Ask whoever runs the server to unlock it.
+        code: ADMIN_ACCOUNT_LOCKED
+
   securitySchemes:
     bearerAuth:
       type: http
@@ -427,7 +666,9 @@ components:
         HS256 JWT signed with `JWT_SECRET`. Claims: `sub` (user id as a string),
         `is_admin` (boolean), `exp`. Lifetime `JWT_EXPIRES_MINUTES` (default 480).
         The server re-reads the user from the database on every request; a token for a
-        user that no longer exists gives 401 `NOT_AUTHENTICATED`.
+        user that no longer exists gives 401 `NOT_AUTHENTICATED`. It doesn't look at the
+        lock: a token issued before a lock or a password reset works until it expires
+        (rule 5.34).
 
   parameters:
     LabId:
@@ -457,6 +698,18 @@ components:
           example:
             detail: "date: Input should be a valid date"
             code: VALIDATION_ERROR
+    ResetLinkInvalid:
+      description: |
+        `RESET_LINK_INVALID`: the link is unknown, used, expired, replaced by a newer one,
+        or for an admin account. The response is the same for all of them, and the wording
+        is fixed by the spec (rule 5.33).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            detail: This link is no longer valid. Ask an admin for a new one
+            code: RESET_LINK_INVALID
 
   schemas:
     Error:
@@ -479,9 +732,13 @@ components:
         - STUDENT_ONLY              # 403
         - ADMIN_ONLY                # 403
         - NOT_OWNER                 # 403
+        - ACCOUNT_LOCKED            # 403
+        - ADMIN_ACCOUNT_LOCKED      # 403
         - LAB_NOT_FOUND             # 404
         - SLOT_NOT_FOUND            # 404
         - BOOKING_NOT_FOUND         # 404
+        - RESET_REQUEST_NOT_FOUND   # 404
+        - RESET_LINK_INVALID        # 404
         - SLOT_STARTED              # 409
         - LAB_CLOSED                # 409
         - TIME_CONFLICT             # 409
@@ -490,6 +747,8 @@ components:
         - BOOKING_ALREADY_CANCELLED # 409
         - BOOKING_STARTED           # 409
         - ALREADY_CLOSED            # 409
+        - ACCOUNT_NOT_LOCKED        # 409
+        - RESET_REQUEST_DONE        # 409
         - DATE_OUT_OF_WINDOW        # 422
         - DATE_IN_PAST              # 422
 
@@ -696,3 +955,83 @@ components:
           type: integer
           minimum: 0
           description: How many bookings this closure cancelled.
+
+    ResetRequestCreate:
+      type: object
+      required: [student_number]
+      properties:
+        student_number:
+          type: string
+          minLength: 1
+          maxLength: 32
+          description: Leading and trailing whitespace is stripped before lookup.
+
+    ResetRequestStatus:
+      type: string
+      description: "`open` until an admin creates a link from the request, then `done` (rule 5.30)."
+      enum: [open, done]
+
+    ResetRequestReceipt:
+      type: object
+      description: What the person asking sees. They aren't logged in, so it holds no ids.
+      required: [status, requested_at]
+      properties:
+        status:
+          $ref: "#/components/schemas/ResetRequestStatus"
+        requested_at:
+          type: string
+          format: date-time
+
+    ResetRequest:
+      type: object
+      description: A reset request as an admin sees it.
+      required: [id, student_number, status, requested_at]
+      properties:
+        id:
+          type: integer
+        student_number:
+          type: string
+        status:
+          $ref: "#/components/schemas/ResetRequestStatus"
+        requested_at:
+          type: string
+          format: date-time
+
+    ResetLink:
+      type: object
+      required: [student_number, token, expires_at]
+      properties:
+        student_number:
+          type: string
+        token:
+          type: string
+          description: |
+            32 random bytes, URL-safe base64 without padding (43 characters). The server
+            keeps only its SHA-256 hash, so it can't be shown again.
+        expires_at:
+          type: string
+          format: date-time
+          description: Exactly 24 hours after the link was created.
+
+    ResetLinkCheck:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          minLength: 1
+          description: No maximum, so a damaged link gets `RESET_LINK_INVALID` and not a 422.
+
+    PasswordReset:
+      type: object
+      required: [token, new_password]
+      properties:
+        token:
+          type: string
+          minLength: 1
+        new_password:
+          type: string
+          minLength: 8
+          maxLength: 128
+          description: |
+            Used exactly as typed, spaces included. 128 is also the most that login accepts.
