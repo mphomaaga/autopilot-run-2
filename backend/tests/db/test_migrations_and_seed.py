@@ -19,7 +19,7 @@ from app.seed import run as seed_run
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 SAMPLE_CSV = BACKEND_DIR / "seed_data" / "accounts.sample.csv"
-TABLES = {"users", "labs", "slots", "bookings", "closures"}
+TABLES = {"users", "labs", "slots", "bookings", "closures", "reset_requests", "reset_links"}
 
 
 # --- migrations ---------------------------------------------------------------------
@@ -165,7 +165,9 @@ def test_seed_reads_accounts_keeps_leading_zeros_and_stores_only_hashes(
         assert "secret-one" not in text and "Secret Two" not in text
 
 
-def test_seed_updates_existing_account(session_factory, tmp_path):
+def test_seed_keeps_password_of_existing_account_and_follows_is_admin(
+    session_factory, tmp_path
+):
     path = write_csv(tmp_path / "accounts.csv", "s1,old-pass,false")
     assert seed_run(path, session_factory) == 0
     write_csv(path, "s1,new-pass,true")
@@ -174,8 +176,8 @@ def test_seed_updates_existing_account(session_factory, tmp_path):
         users = s.scalars(select(User)).all()
     assert len(users) == 1
     assert users[0].is_admin is True
-    assert verify_password("new-pass", users[0].password_hash)
-    assert not verify_password("old-pass", users[0].password_hash)
+    assert verify_password("old-pass", users[0].password_hash)
+    assert not verify_password("new-pass", users[0].password_hash)
 
 
 def test_missing_accounts_file_warns_exits_0_and_seeds_labs(

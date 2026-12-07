@@ -1,7 +1,8 @@
 """Seed the labs and the accounts: ``python -m app.seed [--accounts PATH]``.
 
 Safe to run again. Labs that already exist are never changed (rule 5.18). Accounts come
-only from a CSV file (rule 5.17); passwords are hashed and never printed.
+only from a CSV file (rule 5.17); passwords are hashed and never printed. An account that
+already exists keeps its password (rule 5.21); admins in the file are unlocked.
 """
 
 import argparse
@@ -96,34 +97,45 @@ def seed_labs(session: Session) -> int:
     return created
 
 
-def seed_accounts(session: Session, accounts: list[Account]) -> tuple[int, int]:
-    """Upsert accounts by student number in one transaction. Returns (created, updated)."""
-    created = updated = 0
+def seed_accounts(session: Session, accounts: list[Account]) -> tuple[int, int, int]:
+    """Add the accounts that are missing, in one transaction.
+
+    Returns (created, already_existed, admins_unlocked). An account that exists keeps its
+    password (rule 5.21), so a password set through a reset link survives a restart.
+    ``is_admin`` follows the file. An admin in the file is unlocked; a student's lock
+    columns are never touched.
+    """
+    created = existing = unlocked = 0
     try:
         for account in accounts:
             user = session.scalar(
                 select(User).where(User.student_number == account.student_number)
             )
-            password_hash = hash_password(account.password)
             if user is None:
                 session.add(
                     User(
                         student_number=account.student_number,
-                        password_hash=password_hash,
+                        password_hash=hash_password(account.password),
                         is_admin=account.is_admin,
+                        failed_logins=0,
+                        locked_at=None,
                     )
                 )
                 session.flush()
                 created += 1
             else:
-                user.password_hash = password_hash
                 user.is_admin = account.is_admin
-                updated += 1
+                if user.is_admin:
+                    if user.locked_at is not None:
+                        unlocked += 1
+                    user.failed_logins = 0
+                    user.locked_at = None
+                existing += 1
         session.commit()
     except Exception:
         session.rollback()
         raise
-    return created, updated
+    return created, existing, unlocked
 
 
 def run(accounts_path: Path, session_factory: sessionmaker = SessionLocal) -> int:
@@ -147,8 +159,11 @@ def run(accounts_path: Path, session_factory: sessionmaker = SessionLocal) -> in
             print(f"ERROR: {accounts_path}: {e}. No accounts were saved.", file=sys.stderr)
             return 1
 
-        created, updated = seed_accounts(session, accounts)
-        print(f"Accounts created: {created}, updated: {updated}")
+        created, existing, unlocked = seed_accounts(session, accounts)
+        print(
+            f"Accounts created: {created}, already existed: {existing}, "
+            f"locked admin accounts unlocked: {unlocked}"
+        )
     return 0
 
 
