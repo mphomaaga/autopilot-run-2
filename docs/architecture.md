@@ -290,9 +290,14 @@ Every error the contract lists has this JSON body:
   (the `detail`, or a fallback per `code`).
 - `src/auth/AuthContext.tsx`: the login response's token and user, kept in `sessionStorage`
   under `lab-booking.auth` and read back on reload. Closing the tab ends the session. Any
-  401 `NOT_AUTHENTICATED` clears it and sends the user to `/login`. There is no log-out
-  button, because the spec has none; `/login` always shows the form, and logging in again
-  replaces the session.
+  401 `NOT_AUTHENTICATED` clears it and sends the user to `/login`. `Layout` shows the
+  username and a "Log out" button at the top right of every logged-in page, on the same row
+  as "Lab booking". `logout()` clears the stored session and the user straight away, without
+  calling the API, and `Layout` then opens `/login` (replacing the history entry), so the
+  route guards send Back, a reload or a typed address to `/login` too. Pages unmount, so the
+  next person to log in in that tab sees none of the previous user's data. Logging out ends
+  the login in the browser only: the API can't revoke tokens, so a copied token works until
+  it expires. `/login` always shows the form, and logging in again replaces the session.
 - `src/lib/time.ts`: everything shown to users is in Africa/Johannesburg via
   `Intl.DateTimeFormat(..., { timeZone: "Africa/Johannesburg" })`, 24-hour clock
   (rule 5.20). Also `todayJoburg()` and `windowDates()` (7 dates, rule 5.8).

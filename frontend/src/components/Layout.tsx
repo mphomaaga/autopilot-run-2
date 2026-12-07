@@ -1,4 +1,4 @@
-import { NavLink, Outlet } from "react-router-dom";
+import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import styles from "./Layout.module.css";
 
@@ -6,9 +6,16 @@ function linkClass({ isActive }: { isActive: boolean }): string {
   return isActive ? `${styles.link} ${styles.active}` : styles.link;
 }
 
-/** Page frame for logged-in users. Students get links to the slot picker and My bookings, admins to Bookings and Reset requests. */
+/** Page frame for logged-in users, with the username and a Log out button at the top right. Students get links to the slot picker and My bookings, admins to Bookings and Reset requests. */
 export default function Layout() {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+
+  function onLogout() {
+    logout();
+    navigate("/login", { replace: true });
+  }
+
   return (
     <>
       <header className={styles.header}>
@@ -34,7 +41,14 @@ export default function Layout() {
             </NavLink>
           </nav>
         )}
-        {user && <span className={styles.who}>{user.student_number}</span>}
+        {user && (
+          <div className={styles.user}>
+            <span className={styles.who}>{user.student_number}</span>
+            <button type="button" className={styles.logout} onClick={onLogout}>
+              Log out
+            </button>
+          </div>
+        )}
       </header>
       <main className={styles.main}>
         <Outlet />

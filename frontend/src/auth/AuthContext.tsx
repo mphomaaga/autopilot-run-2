@@ -10,6 +10,11 @@ interface AuthValue {
   user: User | null;
   /** Logs in and stores the session, replacing any earlier one. Throws ApiError on failure. */
   login(studentNumber: string, password: string): Promise<User>;
+  /**
+   * Logs out: clears the stored session and the user at once, without calling the API (the
+   * server can't revoke tokens). The route guards then send the user to /login.
+   */
+  logout(): void;
 }
 
 const AuthContext = createContext<AuthValue | null>(null);
@@ -34,9 +39,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return next.user;
   }, []);
 
+  const logout = useCallback(() => {
+    clearSession();
+    setSession(null);
+  }, []);
+
   const value = useMemo<AuthValue>(
-    () => ({ user: session?.user ?? null, login }),
-    [session, login],
+    () => ({ user: session?.user ?? null, login, logout }),
+    [session, login, logout],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

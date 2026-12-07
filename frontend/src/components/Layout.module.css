@@ -9,12 +9,16 @@
 }
 
 .title {
+  order: 1;
+  flex: none;
   margin: 0;
   font-size: 1.125rem;
   font-weight: 600;
 }
 
 .nav {
+  order: 3;
+  flex: 1 1 100%;
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem;
@@ -40,11 +44,46 @@
   font-weight: 600;
 }
 
+/* Username and Log out: top right, on the same row as the title at every width. */
+.user {
+  order: 2;
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
 .who {
-  margin-left: auto;
+  min-width: 0;
   color: var(--muted);
   font-size: 0.875rem;
+  text-align: right;
   overflow-wrap: anywhere;
+}
+
+.logout {
+  flex: none;
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.logout:hover:not(:disabled) {
+  background: var(--bg);
+}
+
+/* Wide enough for everything on one row: title, links, then the user at the right. */
+@media (min-width: 640px) {
+  .nav {
+    order: 2;
+    flex: 0 1 auto;
+  }
+
+  .user {
+    order: 3;
+  }
 }
 
 .main {
