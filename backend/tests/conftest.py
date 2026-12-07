@@ -21,7 +21,7 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 from app.api.deps import get_db, get_now  # noqa: E402
 from app.db import make_engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Booking, Closure, Lab, Slot, User  # noqa: E402
+from app.models import Booking, Closure, Lab, ResetLink, ResetRequest, Slot, User  # noqa: E402
 from app.passwords import hash_password  # noqa: E402
 from app.services.auth import create_access_token  # noqa: E402
 
@@ -53,7 +53,7 @@ def session_factory(db_engine):
 def db(db_engine, session_factory):
     """A session on the test database, with every row deleted first."""
     with db_engine.begin() as conn:
-        for table in (Booking, Closure, Slot, Lab, User):
+        for table in (ResetLink, ResetRequest, Booking, Closure, Slot, Lab, User):
             conn.execute(delete(table))
     session = session_factory()
     yield session
