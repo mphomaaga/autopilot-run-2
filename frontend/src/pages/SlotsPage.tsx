@@ -123,27 +123,35 @@ export default function SlotsPage() {
     content = <SlotList slots={day.slots} bookingSlotId={bookingSlotId} onBook={book} />;
   }
 
+  // Results of a booking attempt sit at the bottom of the screen, so they are visible
+  // wherever the student has scrolled to.
+  const hasNotices = Boolean(confirmation || bookError || (loadError && day));
+
   return (
-    <div className={styles.page}>
+    <div className={hasNotices ? `${styles.page} ${styles.pageWithNotices}` : styles.page}>
       <h1>Book a slot</h1>
       {labs && labs.length > 0 && <LabPicker labs={labs} labId={labId} onChange={chooseLab} />}
       <DatePicker dates={dates} value={date} onChange={chooseDate} />
-      {confirmation && (
-        <p className={styles.status} role="status">
-          {confirmation}
-        </p>
-      )}
-      {bookError && (
-        <p className="error-message" role="alert">
-          {bookError}
-        </p>
-      )}
-      {loadError && day && (
-        <p className="error-message" role="alert">
-          {loadError}
-        </p>
-      )}
       {content}
+      {hasNotices && (
+        <div className={styles.notices}>
+          {confirmation && (
+            <p className={`${styles.notice} ${styles.status}`} role="status">
+              {confirmation}
+            </p>
+          )}
+          {bookError && (
+            <p className={`${styles.notice} error-message`} role="alert">
+              {bookError}
+            </p>
+          )}
+          {loadError && day && (
+            <p className={`${styles.notice} error-message`} role="alert">
+              {loadError}
+            </p>
+          )}
+        </div>
+      )}
     </div>
   );
 }
