@@ -18,10 +18,30 @@
 
 .table th,
 .table td {
-  padding: 0.6rem 0.5rem;
+  padding: 0.6rem 0.4rem;
   border-bottom: 1px solid var(--border);
   text-align: left;
   vertical-align: top;
+  /* Only the student column may break inside a word (a very long student
+     number); the other columns wrap between words only. */
+  overflow-wrap: normal;
+}
+
+/* Fixed widths for Time and Status (they fit "08:00-09:00" and the word
+   "Cancelled" even in a wide font such as DejaVu Sans at 360 px); Student
+   takes the rest, so the table never needs sideways scrolling. */
+.table th:nth-child(1),
+.table td:nth-child(1) {
+  width: 7.25rem;
+}
+
+.table th:nth-child(3),
+.table td:nth-child(3) {
+  width: 7rem;
+}
+
+.table th:nth-child(2),
+.table td:nth-child(2) {
   overflow-wrap: anywhere;
 }
 
@@ -42,8 +62,8 @@
 .badgeActive,
 .badgeCancelled {
   display: inline-block;
-  padding: 0.1rem 0.5rem;
-  border-radius: 999px;
+  padding: 0.1rem 0.4rem;
+  border-radius: 0.75rem;
   font-size: 0.875rem;
 }
 
