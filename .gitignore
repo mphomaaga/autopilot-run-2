@@ -15,6 +15,9 @@ dist/
 # Secrets and local config
 .env
 
+# Logs from ./run.sh
+.run/
+
 # Claude Code
 .claude/worktrees/
 .claude/settings.local.json
