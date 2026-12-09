@@ -4,12 +4,13 @@
 #   ./run.sh           install what is missing, then start the backend and the frontend
 #   ./run.sh --reset   delete the local database first, for a clean start
 #
-# The app opens at http://localhost:5173. Stop it with Ctrl+C.
+# The app opens at http://localhost:5173, or the next free port if that one is busy: the
+# script prints the address. API_PORT and WEB_PORT choose the ports. Stop it with Ctrl+C.
 set -euo pipefail
 
-API_PORT=8000
-WEB_PORT=5173
-URL="http://localhost:$WEB_PORT"
+DEFAULT_API_PORT=8000
+DEFAULT_WEB_PORT=5173
+PORT_TRIES=21   # the default port and the 20 above it
 
 usage() {
     cat <<'USAGE'
@@ -19,6 +20,8 @@ Usage: ./run.sh [--reset]
   --reset        delete the local database first, so only the sample data is loaded
 
 Needs Python 3.12 or newer, Node 20.19 or newer, and npm.
+The app uses port 5173 and the backend 8000, or the next free ports if those are busy.
+Set WEB_PORT and API_PORT to choose them (then a busy port is an error).
 USAGE
 }
 
@@ -105,12 +108,6 @@ sys.exit(1)
 PY
 }
 
-for port in "$API_PORT" "$WEB_PORT"; do
-    if port_in_use "$port"; then
-        die "port $port is already in use, so nothing was started. Stop whatever is using it (another ./run.sh, or docker compose) and run this again."
-    fi
-done
-
 # ------------------------------------------------------------------ settings
 
 # Read KEY=VALUE lines from a root .env. A value already set in the environment wins.
@@ -151,6 +148,50 @@ if [ -z "${JWT_SECRET:-}" ]; then
 fi
 export JWT_SECRET
 export DATABASE_URL="${DATABASE_URL:-sqlite:///./lab_booking.db}"
+
+# ---------------------------------------------------------------- choose ports
+
+# choose_port NAME DEFAULT LABEL: use NAME from the environment (stop if that port is busy),
+# or else the default port, or the next free one above it. Sets the variable NAME.
+choose_port() {
+    local name="$1" default="$2" label="$3" want port i
+    want="${!name:-}"
+    if [ -n "$want" ]; then
+        if ! [[ "$want" =~ ^[0-9]+$ ]] || [ "$want" -lt 1 ] || [ "$want" -gt 65535 ]; then
+            die "$name must be a port number, got '$want'."
+        fi
+        if port_in_use "$want"; then
+            die "port $want ($name) is already in use, so nothing was started. Stop whatever is using it, or pick another port."
+        fi
+        return
+    fi
+    for ((i = 0; i < PORT_TRIES; i++)); do
+        port=$((default + i))
+        [ "$port" -le 65535 ] || break
+        # The backend is not running yet, so keep the app off the port it is about to use.
+        if [ "$name" = WEB_PORT ] && [ "$port" = "$API_PORT" ]; then continue; fi
+        if ! port_in_use "$port"; then
+            if [ "$i" -gt 0 ]; then
+                PORT_NOTES+="Port $default is busy: using port $port for the $label instead."$'\n'
+            fi
+            printf -v "$name" '%s' "$port"
+            return
+        fi
+    done
+    die "no free port from $default to $((default + PORT_TRIES - 1)) for the $label. Stop whatever is using them and run this again."
+}
+
+API_PORT="${API_PORT:-}"
+WEB_PORT="${WEB_PORT:-}"
+if [ -n "$API_PORT" ] && [ "$API_PORT" = "$WEB_PORT" ]; then
+    die "API_PORT and WEB_PORT are both $API_PORT: they must differ."
+fi
+PORT_NOTES="" # said once both ports are chosen, so a later failure doesn't follow a "using" message
+choose_port API_PORT "$DEFAULT_API_PORT" backend
+choose_port WEB_PORT "$DEFAULT_WEB_PORT" app
+printf %s "$PORT_NOTES"
+export API_PORT # the frontend's /api proxy (vite.config.ts) reads it
+URL="http://localhost:$WEB_PORT"
 
 # --------------------------------------------------------------------- reset
 

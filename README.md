@@ -27,8 +27,11 @@ Later runs skip the installs unless `backend/pyproject.toml` or
 
 - **Requirements:** Python 3.12 or newer, Node 20.19 or newer, and npm. The script
   tells you if one is missing.
-- **Ports:** 8000 (backend) and 5173 (app). If either is in use, the script stops
-  before starting anything and names the port.
+- **Ports:** the app uses port 5173 and the backend 8000. If one is busy, the script
+  uses the next free port instead and prints the address to open, so read the
+  "The app is running" line: the address can change from one run to the next. To
+  choose the ports yourself, set `WEB_PORT` and `API_PORT`, for example
+  `WEB_PORT=5200 ./run.sh`. A port you chose that is busy is an error.
 - **Fresh start:** `./run.sh --reset` deletes the local database first, so only the
   sample data is loaded. Without `--reset`, the data is kept between runs.
 - **Sample logins:** students `s0000001` to `s0000020` with password `student-pass`,
